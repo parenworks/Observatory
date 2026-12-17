@@ -12,9 +12,16 @@
 
 (defun parse-int (str)
   "Safely parse an integer from STR. Returns NIL on failure."
-  (when (and str (stringp str) (> (length str) 0))
-    (handler-case (parse-integer str :junk-allowed t)
+  (when (and (stringp str) (<= 1 (length str) 9))
+    (handler-case (parse-integer str)
       (error () nil))))
+
+(defun refresh-panels (component &rest ids)
+  "Return the affected panels immediately instead of waiting for a tick."
+  (let ((session (fluxion.components:component-session component)))
+    (loop for id in ids
+          for panel = (fluxion.server:session-component session id)
+          append (fluxion.components:patch-component panel :force t))))
 
 ;;; -------------------------------------------------------
 ;;; Service actions
@@ -24,7 +31,7 @@
   (let ((svc-name (cdr (assoc :service params))))
     (when svc-name
       (observatory.simulation:restart-service svc-name)))
-  nil)
+  (refresh-panels c "service-table" "status-header" "activity-feed"))
 
 ;;; -------------------------------------------------------
 ;;; Capacity planner actions
@@ -55,28 +62,28 @@
 ;;; Alert threshold actions
 ;;; -------------------------------------------------------
 
-(defmacro def-threshold-action (action-name accessor)
+(defmacro def-threshold-action (action-name accessor &optional (maximum 100))
   `(fluxion.components:defaction observatory.components:alert-settings ,action-name (c params)
      (let ((v (parse-int (cdr (assoc :value params)))))
-       (when (and v (>= v 0))
+       (when (and v (<= 0 v ,maximum))
          (setf (,accessor (observatory.components:settings-thresholds c)) v)
          (observatory.simulation:add-activity
           (format nil "Threshold ~A changed to ~D"
-                  ,(string-downcase (symbol-name action-name)) v))))
-     nil))
+                  ,(substitute #\Space #\- (string-downcase (subseq (symbol-name action-name) 4))) v))))
+     (refresh-panels c "alert-settings" "status-header" "activity-feed")))
 
 (def-threshold-action :set-cpu-warning
   observatory.simulation:alert-thresholds-cpu-warning)
 (def-threshold-action :set-cpu-critical
   observatory.simulation:alert-thresholds-cpu-critical)
 (def-threshold-action :set-queue-warning
-  observatory.simulation:alert-thresholds-queue-warning)
+  observatory.simulation:alert-thresholds-queue-warning 200)
 (def-threshold-action :set-queue-critical
-  observatory.simulation:alert-thresholds-queue-critical)
+  observatory.simulation:alert-thresholds-queue-critical 200)
 (def-threshold-action :set-latency-warning
-  observatory.simulation:alert-thresholds-latency-warning)
+  observatory.simulation:alert-thresholds-latency-warning 1000)
 (def-threshold-action :set-latency-critical
-  observatory.simulation:alert-thresholds-latency-critical)
+  observatory.simulation:alert-thresholds-latency-critical 1000)
 
 ;;; -------------------------------------------------------
 ;;; Transaction demo action
@@ -84,4 +91,4 @@
 
 (fluxion.components:defaction observatory.components:transaction-demo :deploy (c)
   (observatory.simulation:simulate-deployment)
-  nil)
+  (refresh-panels c "status-header" "resource-cards" "service-table" "activity-feed"))

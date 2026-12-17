@@ -18,29 +18,26 @@
 ;;; -------------------------------------------------------
 
 (defparameter *component-ids*
-  '("status-header" "service-table" "resource-cards"
-    "capacity-planner" "alert-settings" "activity-feed"
-    "transaction-demo"))
+  '("status-header" "service-table" "resource-cards" "activity-feed"))
 
 ;;; -------------------------------------------------------
 ;;; Background simulation thread
 ;;; -------------------------------------------------------
 
 (defun push-all-components (app)
-  "Re-render and push-patch every component for every session."
-  (bordeaux-threads:with-lock-held ((fluxion.server:app-session-lock app))
-    (maphash
-     (lambda (sid session)
-       (declare (ignore sid))
-       (dolist (cid *component-ids*)
-         (handler-case
-             (let ((comp (fluxion.server:session-component session cid)))
-               (when comp
-                 (fluxion.server:push-component-patch session comp)))
-           (error (e)
-             (format *error-output*
-                     "~&Observatory push error [~A]: ~A~%" cid e)))))
-     (fluxion.server:app-sessions app))))
+  "Snapshot listeners under the registry lock. Only send changed live panels."
+  (let ((listeners
+          (bordeaux-threads:with-lock-held ((fluxion.server:app-session-lock app))
+            (loop for session being the hash-values of (fluxion.server:app-sessions app)
+                  for queue = (fluxion.server:session-event-queue session)
+                  when (and queue (not (fluxion.server:eq-closed-p queue)))
+                    collect session))))
+    (dolist (session listeners)
+      (dolist (id *component-ids*)
+        (let ((component (fluxion.server:session-component session id)))
+          (when component
+            (fluxion.server:push-events
+             session (fluxion.components:patch-component component))))))))
 
 (defun update-sse-connection-count (app)
   "Sync the world's SSE connection count with the actual app sessions."

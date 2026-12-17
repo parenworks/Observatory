@@ -14,6 +14,7 @@
    #:world-memory
    #:world-queue-depth
    #:world-request-rate
+   #:world-traffic
    #:world-sse-connections
    #:world-activity-log
    #:world-lock

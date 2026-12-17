@@ -72,6 +72,8 @@
    (memory          :initform 38  :accessor world-memory :type number)
    (queue-depth     :initform 12  :accessor world-queue-depth :type number)
    (request-rate    :initform 84  :accessor world-request-rate :type number)
+   (traffic         :initform nil :accessor world-traffic
+                    :documentation "Last minute of simulated traffic, newest sample first.")
    (sse-connections :initform 0   :accessor world-sse-connections :type number)
    (activity-log    :initform nil :accessor world-activity-log
                     :documentation "List of (timestamp . message) cons cells, newest first.")
@@ -95,6 +97,8 @@
           (list (cons (format-time-now) "Observatory started")
                 (cons (format-time-now) "Worker Pool reporting elevated latency")
                 (cons (format-time-now) "Report Renderer is down")))
+    ;; Seed the same simulation used by the ticker, without mutating services.
+    (loop repeat 31 do (sample-traffic w))
     (setf *world* w)
     w))
 
@@ -184,6 +188,13 @@
 (defun clamp (val lo hi)
   (min hi (max lo val)))
 
+(defun sample-traffic (w)
+  (let* ((rate (world-request-rate w))
+         (next (clamp (round (jitter (+ rate (* 0.12 (- 100 rate))) 22)) 10 500)))
+    (setf (world-request-rate w) next
+          (world-traffic w) (cons next (subseq (world-traffic w) 0
+                                                (min 30 (length (world-traffic w))))))))
+
 (defun tick-world (&optional (w *world*))
   "Advance the simulation by one tick. Mutates service metrics and resources."
   (bt:with-lock-held ((world-lock w))
@@ -194,8 +205,7 @@
           (clamp (round (jitter (world-memory w) 3)) 10 95))
     (setf (world-queue-depth w)
           (clamp (round (jitter (world-queue-depth w) 8)) 0 200))
-    (setf (world-request-rate w)
-          (clamp (round (jitter (world-request-rate w) 12)) 10 500))
+    (sample-traffic w)
     ;; Drift service metrics for non-down services
     (dolist (svc (world-services w))
       (case (service-status svc)

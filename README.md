@@ -1,30 +1,30 @@
 # Fluxion Observatory
 
-**A live operations dashboard that monitors itself — built with [Fluxion](https://github.com/parenworks/Fluxion).**
+**A live operations simulator built with [Fluxion](https://github.com/parenworks/Fluxion).**
 
 Author: Glenn Thompson
 
 ## Screenshot
 
-![Fluxion Observatory Dashboard](images/observatory.png)
+![Observatory showing simulated traffic, health and per-service controls](images/overview.png)
 
-The screenshot shows the live Observatory dashboard running in a browser. The dark-themed interface is divided into seven panels:
+The responsive dashboard includes:
 
-- **Status Header** — displays the overall system status (Critical), health score (70%), active alert count, SSE connection state, and a live server clock.
+- **System overview** — shows a rolling minute of simulated request traffic, peak rate, health score, service counts and expandable alerts.
 - **Service Monitor** — a table of five simulated services (API Gateway, Worker Pool, Database, SSE Broker, Report Renderer) showing per-service health status, latency, error rate, and Restart/Start action buttons.
 - **Resources** — real-time progress bars for CPU Load, Memory, Queue Depth, Request Rate, and SSE Connections.
-- **Capacity Planner** — editable numeric fields for Incoming req/s, Workers, Target CPU %, with computed values (Req per worker, Recommended workers, Est. queue delay) that update bidirectionally via Lattice propagators.
+- **Capacity Planner** — change incoming requests, workers or target CPU and Lattice recomputes the load per worker, recommended staffing and estimated queue delay.
 - **Alert Thresholds** — a settings form for CPU, Queue, and Latency warning/critical thresholds that take effect immediately.
 - **Activity Feed** — a scrolling event log showing timestamped system events such as service state changes and elevated latency warnings.
-- **Glitch-Free Transaction Demo** — a "Simulate Deployment" button that atomically spikes multiple metrics in a single transaction, demonstrating consistent state updates.
+- **Simulate Deployment** — briefly increases load and degrades services before recovery.
 
 All updates arrive via Server-Sent Events with no page reloads and no client-side JavaScript application code.
 
 ## What is this?
 
-Fluxion Observatory is a locally runnable operations control dashboard that demonstrates every major Fluxion capability — reactive cells, computed cells, bidirectional propagators, glitch-free transactions, server push, DOM morphing, CLOS components, `data-*` actions, sessions, validation, and routing — with zero application JavaScript.
+Fluxion Observatory demonstrates reactive cells, computed values, server push, DOM morphing, CLOS components, `data-*` actions and per-session settings with zero application JavaScript. The chart uses server-rendered SVG. No external font or chart service is required.
 
-The dashboard monitors the running Fluxion application and the Lisp image behind it. Fluxion is monitoring Fluxion.
+The SSE connection count comes from the running Fluxion server. The service metrics and traffic are simulated, not measurements of your machine. The simulation seeds 31 samples at startup, then updates every two seconds.
 
 > A Common Lisp reactive control panel where the server owns the world, Lattice computes the state, and the browser just reflects it.
 
@@ -67,11 +67,11 @@ Observatory is a single-page application where **all state lives on the server**
 
 2. **Components** — Each dashboard panel is a CLOS class inheriting from `fluxion.components:component`. Components implement a `render` method that reads from the world and returns an HTML string. Fluxion manages component identity, dirty tracking, and patch generation.
 
-3. **SSE push** — After each tick, Observatory iterates every session and calls `push-component-patch` for each component. Fluxion diffs the new HTML against the cached version, and if it changed, sends a `patch-elements` SSE event. The browser's Fluxion client runtime morphs the DOM in place — no page reload, no focus loss.
+3. **SSE push** — Observatory snapshots connected sessions, releases the session lock, then checks the four live panels. Fluxion skips unchanged markup. Planner and settings inputs are not re-rendered on a timer.
 
 4. **Actions** — Buttons and inputs use `data-on-click`, `data-on-change`, and `data-on-input` attributes. Clicks POST to `/action/{component-id}/{action-name}`, which Fluxion routes to the matching `defaction` method on the component. The action mutates state and returns patch events.
 
-5. **Lattice** — The Capacity Planner uses Fluxion's reactive cell layer directly. Editable fields are backed by `make-cell`, derived values by `make-computed`. Changing any input recomputes dependents automatically. The Transaction Demo wraps multiple cell writes in `with-transaction` so the UI sees one atomic update.
+5. **Lattice** — The Capacity Planner uses Fluxion's reactive cell layer directly. Editable fields are backed by `make-cell`, derived values by `make-computed`. Changing an input recomputes its dependents.
 
 6. **Sessions** — Each browser gets its own component instances (created by registered factories). Alert thresholds are per-session, so two browsers can have different warning levels. Fluxion manages session cookies, CSRF tokens, and idle expiry.
 
@@ -79,7 +79,7 @@ Observatory is a single-page application where **all state lives on the server**
 
 ### 1. System Status Header
 
-Overall status, health score, active alert count, SSE connection indicator, and live server clock. The overall status is **derived** from lower-level service states and resource metrics — not manually set.
+Traffic history, overall status, health score, active alerts and last update time. Expand the alert count to inspect active conditions.
 
 ### 2. Service Monitor
 
@@ -87,11 +87,11 @@ A table of simulated services (API Gateway, Worker Pool, Database, SSE Broker, R
 
 ### 3. Resource Metrics
 
-HTML/CSS progress bars for CPU load, memory usage, queue depth, open SSE connections, and request rate. Each metric is read from the world state. Thresholds drive colour changes (green → yellow → red) via pure functions.
+HTML/CSS progress bars for CPU load, memory usage, queue depth, open SSE connections and request rate. The bar colours use fixed utilisation thresholds; the alert list uses your session settings.
 
 ### 4. Capacity Planner
 
-Bidirectional propagators connect requests/sec, worker count, requests per worker, target CPU, and estimated queue delay. Edit any field and the others adjust. This is the Lattice showcase — `make-cell` for inputs, `make-computed` for derived values.
+Edit requests/sec, worker count or target CPU. The three derived metrics update independently of the shared simulation.
 
 ### 5. Alert Threshold Settings
 
@@ -103,7 +103,7 @@ A scrolling event log. Service state changes, threshold edits, restarts, and dep
 
 ### 7. Transaction Demo
 
-A "Simulate Deployment" button that spikes CPU, queue depth, and degrades all services in a single `with-transaction`. The dashboard shows only the final consistent state — never intermediate glitches.
+The button changes several simulated metrics under the world lock. The action response immediately refreshes traffic, health, resources, services and activity. It does not deploy software.
 
 ## Fluxion Features Demonstrated
 
@@ -116,7 +116,7 @@ A "Simulate Deployment" button that spikes CPU, queue depth, and degrades all se
 | DOM morphing | Tables, bars, and badges update without losing focus |
 | Reactive cells | Capacity Planner inputs backed by `make-cell` |
 | Computed cells | Per-worker rate, recommended workers, queue delay |
-| Transactions | Deployment demo wraps multi-cell writes in `with-transaction` |
+| Multi-panel responses | Deployment and service controls return the affected panels |
 | Sessions | Each browser gets its own thresholds and component instances |
 | Validation | Threshold form uses server-side range validation |
 
@@ -148,7 +148,7 @@ make run-dev         # loads and starts in SBCL, port 5222
 Observatory runs on either **Hunchentoot** (default) or **Woo**:
 
 ```lisp
-(observatory:start :port 5222 :server :hunchentoot)  ; thread-per-connection, no native deps
+(observatory:start :port 5222 :server :hunchentoot)  ; thread per connection
 (observatory:start :port 5222 :server :woo)           ; async via libev, higher concurrency
 ```
 

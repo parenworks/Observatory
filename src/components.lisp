@@ -56,42 +56,77 @@
 ;;; -------------------------------------------------------
 
 (defclass status-header (fluxion.components:component)
-  ((thresholds :initarg :thresholds :accessor header-thresholds
+  ((show-alerts :initform nil :accessor show-alerts)
+   (thresholds :initarg :thresholds :accessor header-thresholds
                :initform (observatory.simulation:make-default-thresholds)))
   (:default-initargs :id "status-header"))
+
+(defun traffic-plot (samples ceiling)
+  "Render one minute of equally spaced two-second samples."
+  (let ((points (loop for rate in (reverse samples) for i from 0
+                      collect (* 20 i) collect (- 120 (round (* 120 rate) ceiling)))))
+    (format nil "<svg class='plot' viewBox='0 0 600 120' preserveAspectRatio='none' role='img' aria-label='Simulated requests per second over the last minute'>
+<defs><linearGradient id='wash' x2='0' y2='1'><stop stop-color='#49bdff' stop-opacity='.34'/><stop offset='1' stop-color='#49bdff' stop-opacity='.01'/></linearGradient></defs>
+<path d='M0 0H600 M0 40H600 M0 80H600 M0 120H600' stroke='currentColor' stroke-dasharray='3 4' fill='none'/>
+<polygon points='0,120 ~{~D,~D ~}600,120' fill='url(#wash)'/>
+<polyline points='~{~D,~D ~}' fill='none' stroke='#53c4ff' stroke-width='2.4' stroke-linejoin='round' vector-effect='non-scaling-stroke'/></svg>"
+            points points)))
 
 (defmethod fluxion.components:render ((c status-header))
   (let* ((w observatory.simulation:*world*)
          (health (observatory.simulation:compute-health-score w))
          (overall (observatory.simulation:compute-overall-status w))
          (alerts (observatory.simulation:compute-active-alerts (header-thresholds c) w))
+         (samples (observatory.simulation:world-traffic w))
+         (peak (reduce #'max samples))
+         (scale (* 60 (ceiling peak 60)))
          (time-str (observatory.simulation:format-time-now)))
     (spinneret:with-html-string
-      (:div :id (fluxion.components:component-id c) :class "status-header"
-        (:div :class "header-title"
-          (:h1 "Fluxion Observatory"))
-        (:div :class "header-metrics"
-          (:div :class (format nil "header-badge ~A" (status-class overall))
-            (:span :class "badge-label" "Status")
-            (:span :class "badge-value" (status-label overall)))
-          (:div :class "header-badge"
-            (:span :class "badge-label" "Health")
-            (:span :class (format nil "badge-value ~A"
-                                  (cond ((>= health 80) "text-healthy")
-                                        ((>= health 50) "text-warning")
-                                        (t "text-critical")))
-                   (format nil "~D%" health)))
-          (:div :class "header-badge"
-            (:span :class "badge-label" "Alerts")
-            (:span :class (format nil "badge-value ~A"
-                                  (if (zerop (length alerts)) "text-healthy" "text-warning"))
-                   (format nil "~D" (length alerts))))
-          (:div :class "header-badge"
-            (:span :class "badge-label" "SSE")
-            (:span :class "badge-value text-healthy" "Connected"))
-          (:div :class "header-badge"
-            (:span :class "badge-label" "Updated")
-            (:span :class "badge-value clock-value" time-str)))))))
+      (:div :id (fluxion.components:component-id c) :class "dashboard-row"
+        (:section :class "panel traffic"
+          (:div :class "panel-head" (:h2 "Request traffic")
+            (:span :class "stamp" (format nil "Updated ~A" time-str)))
+          (:div :class "rate" (observatory.simulation:world-request-rate w)
+            (:small "req/s")
+            (:span :class "peak" (format nil "Peak  ~D req/s" peak)))
+          (:div :class "chart"
+            (:div :class "scale" (dotimes (i 4) (:span (* (- 3 i) (/ scale 3)))))
+            (:raw (traffic-plot samples scale))
+            (:div :class "axis"
+              (dolist (tick '("60s" "50s" "40s" "30s" "20s" "10s" "Now")) (:span tick)))))
+        (:section :class "panel summary"
+          (:div :class "panel-head" (:h2 "System health")
+            (:span :class (format nil "status-dot ~A" (status-class overall))
+                   (status-label overall)))
+          (:div :class "health-body"
+            (:div :class "ring" :style (format nil "--score:~D%;--tone:var(--~A)" health
+                                               (cond ((>= health 80) "green")
+                                                     ((>= health 50) "gold") (t "red")))
+              (:strong (format nil "~D%" health)))
+            (:div :class "health-info"
+              (let ((services (observatory.simulation:world-services w)))
+                (dolist (state '(:healthy :degraded :down :restarting))
+                  (let ((n (count state services :key #'observatory.simulation:service-status)))
+                    (when (or (plusp n) (not (eq state :restarting)))
+                      (:div :class (status-class state) (:span (status-label state)) (:b n))))))))
+          (:div :class "alerts"
+            (:button :data-on-click "/action/status-header/toggle-alerts"
+                     :aria-expanded (if (show-alerts c) "true" "false")
+              (format nil "~D active alert~:P" (length alerts)))
+            (when (show-alerts c)
+              (if alerts (dolist (alert alerts) (:p alert)) (:p "All clear.")))))))))
+
+(fluxion.components:defaction status-header :toggle-alerts (c)
+  (setf (show-alerts c) (not (show-alerts c)))
+  nil)
+
+(defun service-icon (name)
+  (let ((path (cond ((equal name "api-gateway") "M8 5l-6 7 6 7 M16 5l6 7-6 7 M14 3l-4 18")
+                    ((equal name "database") "M4 6a8 3 0 1 0 16 0a8 3 0 1 0-16 0v12c0 4 16 4 16 0V6 M4 12c0 4 16 4 16 0")
+                    ((equal name "worker-pool") "M12 3L2 8l10 5 10-5Z M2 12l10 5 10-5 M2 16l10 5 10-5")
+                    ((equal name "sse-broker") "M3 12h4l3-8 4 16 3-8h4")
+                    (t "M5 3h10l4 4v14H5Z M9 16v-3 M12 16V8 M15 16v-5"))))
+    (format nil "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='~A'/></svg>" path)))
 
 ;;; -------------------------------------------------------
 ;;; 2. Service Monitor Table
@@ -105,15 +140,18 @@
   (let ((services (observatory.simulation:world-services observatory.simulation:*world*)))
     (spinneret:with-html-string
       (:div :id (fluxion.components:component-id c) :class "panel"
-        (:h2 "Service Monitor")
+        (:div :class "panel-head" (:h2 "Service monitor")
+          (:span :class "stamp" (format nil "~D services" (length services))))
         (:table :class "service-table"
           (:thead
             (:tr
-              (:th "Service") (:th "Status") (:th "Latency") (:th "Error Rate") (:th "Actions")))
+              (:th "Service") (:th "Status") (:th "Latency") (:th "Errors") (:th "Action")))
           (:tbody
             (dolist (svc services)
               (:tr
-                (:td :class "svc-name" (observatory.simulation:service-display-name svc))
+                (:td :class "svc-name"
+                  (:raw (service-icon (observatory.simulation:service-name svc)))
+                  (observatory.simulation:service-display-name svc))
                 (:td (:span :class (format nil "status-dot ~A"
                                            (status-class (observatory.simulation:service-status svc)))
                             (status-label (observatory.simulation:service-status svc))))
@@ -150,7 +188,7 @@
   (let ((w observatory.simulation:*world*))
     (spinneret:with-html-string
       (:div :id (fluxion.components:component-id c) :class "panel"
-        (:h2 "Resources")
+        (:h2 "Resource usage")
         (:div :class "metric-grid"
           (:raw (progress-bar "CPU Load"
                               (observatory.simulation:world-cpu w) 100
@@ -233,25 +271,25 @@
         (delay   (fluxion.cells:cell-value (planner-delay-cell cp))))
     (spinneret:with-html-string
       (:div :id (fluxion.components:component-id cp) :class "panel"
-        (:h2 "Capacity Planner")
-        (:p :class "panel-subtitle" "Bidirectional constraints — edit any field")
+        (:h2 "Capacity planner")
+        (:p :class "panel-subtitle" "Model a workload without changing the simulation.")
         (:div :class "planner-grid"
           (:div :class "planner-field"
-            (:label "Incoming req/s")
-            (:input :type "number" :value (format nil "~D" rps)
+            (:label :for "rps" "Incoming req/s")
+            (:input :id "rps" :min 1 :type "number" :data-debounce "180" :value (format nil "~D" rps)
                     :data-on-input "/action/capacity-planner/set-rps"
                     :class "planner-input"))
           (:div :class "planner-field"
-            (:label "Workers")
-            (:input :type "number" :value (format nil "~D" workers)
+            (:label :for "workers" "Workers")
+            (:input :id "workers" :min 1 :type "number" :data-debounce "180" :value (format nil "~D" workers)
                     :data-on-input "/action/capacity-planner/set-workers"
                     :class "planner-input"))
           (:div :class "planner-field planner-derived"
             (:label "Req per worker")
             (:span :class "planner-value" (format nil "~D" per-w)))
           (:div :class "planner-field"
-            (:label "Target CPU %")
-            (:input :type "number" :value (format nil "~D" target)
+            (:label :for "target" "Target CPU %")
+            (:input :id "target" :type "number" :data-debounce "180" :value (format nil "~D" target)
                     :data-on-input "/action/capacity-planner/set-target-cpu"
                     :class "planner-input"
                     :min "1" :max "100"))
@@ -275,8 +313,9 @@
   "Render a single threshold input."
   (spinneret:with-html-string
     (:div :class "threshold-field"
-      (:label (if unit (format nil "~A (~A)" label unit) label))
-      (:input :type "number"
+      (:label :for (subseq action (1+ (position #\/ action :from-end t)))
+        (if unit (format nil "~A (~A)" label unit) label))
+      (:input :type "number" :id (subseq action (1+ (position #\/ action :from-end t)))
               :value (format nil "~D" value)
               :data-on-change action
               :class "threshold-input"
@@ -287,7 +326,7 @@
   (let ((th (settings-thresholds c)))
     (spinneret:with-html-string
       (:div :id (fluxion.components:component-id c) :class "panel"
-        (:h2 "Alert Thresholds")
+        (:h2 "Alert thresholds")
         (:p :class "panel-subtitle" "Changes take effect immediately")
         (:div :class "threshold-grid"
           (:raw (threshold-field "CPU warning"
@@ -322,7 +361,7 @@
   (let ((log (observatory.simulation:world-activity-log observatory.simulation:*world*)))
     (spinneret:with-html-string
       (:div :id (fluxion.components:component-id c) :class "panel"
-        (:h2 "Activity Feed")
+        (:h2 "Activity feed")
         (:div :class "feed-list"
           (if log
               (dolist (entry (subseq log 0 (min 20 (length log))))
@@ -341,12 +380,8 @@
 
 (defmethod fluxion.components:render ((c transaction-demo))
   (spinneret:with-html-string
-    (:div :id (fluxion.components:component-id c) :class "panel transaction-panel"
-      (:h2 "Glitch-Free Transaction Demo")
-      (:p :class "panel-subtitle"
-          "This deployment changes multiple source cells at once. "
-          "Lattice batches the propagation so derived dashboard values update once, "
-          "with a consistent snapshot.")
-      (:button :class "btn btn-deploy"
+    (:div :id (fluxion.components:component-id c) :class "transaction-panel"
+      (:button :class "btn btn-deploy" :data-disable-during-request t
                :data-on-click "/action/transaction-demo/deploy"
+               (:raw "<svg viewBox='0 0 20 20' aria-hidden='true' fill='none' stroke='currentColor' stroke-width='1.7'><path d='M10 14V3M5 8l5-5 5 5M3 12v5h14v-5'/></svg>")
                "Simulate Deployment"))))
