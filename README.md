@@ -152,7 +152,7 @@ Observatory runs on either **Hunchentoot** (default) or **Woo**:
 (observatory:start :port 5222 :server :woo)           ; async via libev, higher concurrency
 ```
 
-Both backends support SSE streaming. Hunchentoot blocks one thread per SSE connection; Woo uses its async event loop. For local development either works fine. For higher connection counts, prefer Woo (requires `libev` installed on the system).
+Both backends support SSE streaming. Hunchentoot holds the request thread open; on Woo, Fluxion starts a separate writer thread per stream. Fluxion loads both Clack handlers, so make `libev` available for either selection.
 
 The standalone binary defaults to Hunchentoot. Override with the `PORT` environment variable:
 
